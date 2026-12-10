@@ -6,6 +6,23 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+
+import sys
+import importlib.util
+import streamlit as st
+
+st.write("Python:", sys.version)
+st.write("Entorno:", sys.executable)
+st.write("Ruta de docx:", importlib.util.find_spec("docx"))
+
+try:
+    import docx
+    st.write("Versión python-docx:", docx.__version__)
+except Exception as e:
+    st.error(f"Error importando docx: {e}")
+
+st.stop()
+
 from docx import Document
 from docx.enum.section import WD_ORIENT
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT as VERT
