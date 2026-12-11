@@ -366,7 +366,7 @@ def hipervinculo(parrafo, visible, url):
     enlace = OxmlElement("w:hyperlink")
     enlace.set(qn("r:id"), parrafo.part.relate_to(url, RT.HYPERLINK, is_external=True))
     run = parrafo.add_run(visible)
-    fuente(run, False, 10)
+    fuente(run, False, 12)
     run.font.color.rgb = RGBColor(0x05, 0x63, 0xC1)
     run.underline = True
     enlace.append(run._r)  # mueve el texto dentro del hipervínculo
