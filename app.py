@@ -373,17 +373,22 @@ def hipervinculo(parrafo, visible, url):
     parrafo._p.append(enlace)
 
 def agregar_recursos(t, anchos, cur):
-    u = unida(t, anchos)
-    escribir(u, "RECURSOS DIGITALES Y BÚSQUEDAS DE APOYO", True, alin=ALIN.CENTER)
-    sombrear(u, "EDEDED")
-    celda = unida(t, anchos)
-    rica(celda, [], vert=VERT.TOP)
+    celdas = fila(t, anchos)
+    escribir(celdas[0], "Búsquedas en línea:", True)
+    celda = celdas[1].merge(celdas[3])
+    rica(celda, [])
     p = celda.paragraphs[0]
-    for i, (etiqueta, visible, url) in enumerate(generar_enlaces(cur)):
+    enlaces = generar_enlaces(cur)
+    grupos = [("Videos:", enlaces[0:1]), ("Ejercicios:", enlaces[1:3]),
+              ("Aplicaciones:", enlaces[3:5]), ("Interactivo:", enlaces[5:7])]
+    for i, (categoria, grupo) in enumerate(grupos):
         if i:
             p.add_run().add_break()
-        fuente(p.add_run(f"{etiqueta}: "), True, 10)
-        hipervinculo(p, visible, url)
+        fuente(p.add_run(categoria + " "), True, 10)
+        for j, (_, visible, url) in enumerate(grupo):
+            if j:
+                fuente(p.add_run(", "), False, 10)
+            hipervinculo(p, visible, url)
 
 def agregar_carta(doc, c, numero):
     if numero > 1:
@@ -403,7 +408,7 @@ def agregar_carta(doc, c, numero):
     for i, (celda, v) in enumerate(zip(fila(t, a), valores)):
         escribir(celda, v, i % 2 == 0, vert=VERT.TOP)
     u = unida(t, a)
-    escribir(u, c["unidad"], True)
+    escribir(u, f"\n{c['unidad'].upper()}\n", True)
     sombrear(u, "EDEDED")
     encabezados(fila(t, a), ["Contenido conceptual", "Contenido procedimental",
                              "Indicador de logro", "Criterios de evaluación"])
