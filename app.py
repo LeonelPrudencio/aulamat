@@ -608,6 +608,9 @@ if st.button("📄 Generar documento Word", type="primary", width="stretch"):
         try:
             archivo = generar_word(finales, mes)
             st.success(f"Documento generado correctamente con {len(finales)} carta(s).")
+            # Identificar el nivel educativo
+            nivel = "1" if grado == "Primer año de bachillerato" else "2"
+
             st.download_button(
                 "⬇️ Descargar cartas didácticas (.docx)", archivo,
                 file_name=f"MATE_{nivel}_BACH_cartas_didacticas_{mes.lower()}_2027.docx",
