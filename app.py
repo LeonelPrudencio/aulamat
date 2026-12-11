@@ -379,15 +379,15 @@ def agregar_recursos(t, anchos, cur):
     rica(celda, [])
     p = celda.paragraphs[0]
     enlaces = generar_enlaces(cur)
-    grupos = [("Videos:", enlaces[0:1]), ("Ejercicios:", enlaces[1:3]),
-              ("Aplicaciones:", enlaces[3:5]), ("Interactivo:", enlaces[5:7])]
+    grupos = [("- Videos:", enlaces[0:1]), ("- Ejercicios:", enlaces[1:3]),
+              ("- Aplicaciones:", enlaces[3:5]), ("- Interactivo:", enlaces[5:7])]
     for i, (categoria, grupo) in enumerate(grupos):
         if i:
             p.add_run().add_break()
-        fuente(p.add_run(categoria + " "), True, 10)
+        fuente(p.add_run(categoria + " "), False, 12)
         for j, (_, visible, url) in enumerate(grupo):
             if j:
-                fuente(p.add_run(", "), False, 10)
+                fuente(p.add_run(", "), False, 12)
             hipervinculo(p, visible, url)
 
 def agregar_carta(doc, c, numero):
