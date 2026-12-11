@@ -610,7 +610,7 @@ if st.button("📄 Generar documento Word", type="primary", width="stretch"):
             st.success(f"Documento generado correctamente con {len(finales)} carta(s).")
             st.download_button(
                 "⬇️ Descargar cartas didácticas (.docx)", archivo,
-                file_name=f"MATE__BACHILLERATO_cartas_didacticas_{mes.lower()}_2027.docx",
+                file_name=f"MATE_{nivel}_BACH_cartas_didacticas_{mes.lower()}_2027.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 width="stretch")
         except Exception as e:
