@@ -9,7 +9,6 @@ import pandas as pd
 import streamlit as st
 
 from docx import Document
-from docx.enum.section import WD_ORIENT
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT as VERT
 from docx.enum.text import WD_ALIGN_PARAGRAPH as ALIN
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
@@ -20,7 +19,10 @@ from docx.shared import Cm, Pt, RGBColor
 st.set_page_config(page_title="Generador de Cartas Didácticas", page_icon="📘", layout="wide")
 
 # ================= CONFIGURACIÓN =================
-DATA = Path(__file__).resolve().parent / "data"
+BASE_DIR = Path(__file__).resolve().parent
+DATA = BASE_DIR / "data"
+ASSETS = BASE_DIR / "assets"
+PLANTILLA_WORD = ASSETS / "carta_limpia.docx"  # plantilla maestra: solo se lee
 ARCHIVOS = {
     "Primer año de bachillerato": DATA / "primero_bachillerato.xlsx",
     "Segundo año de bachillerato": DATA / "segundo_bachillerato.xlsx",
@@ -46,7 +48,7 @@ ESTRATEGIAS = {
     "Comprende": "- Lee y subraya la información relevante.\n- Identifica nuevos conceptos.\n- Asocia con lo trabajado en clase.",
     "Resuelve": "- Realiza los ejercicios aplicando lo trabajado.\n- Verifica su respuesta con la solución compartida.",
 }
-ANCHO = 25.94
+ANCHO = 25.94  # ancho de referencia (cm); en Word se usa el ancho útil de la plantilla
 COLUMNAS = ["N_UNIDAD", "NOMBRE_UNIDAD", "OBJETIVO", "COMPETENCIA", "CONTENIDOS_CONCEPTUALES",
             "CONTENIDO_CONCEPTUAL_PRINCIPAL", "CONTENIDO_CONCEPTUAL_SECUNDARIO",
             "CONTENIDOS_PROCEDIMENTALES", "INDICADORES", "ACTITUDINALES",
@@ -120,8 +122,38 @@ def bibliografia(grado):
 
 # ================= BÚSQUEDAS EN GOOGLE =================
 # Solo se construyen enlaces: la aplicación no consulta Google ni extrae resultados.
-MAX_TEMAS = 4      # temas combinados con OR
-MAX_PALABRAS = 14  # palabras por tema
+# Google considera como máximo unas 32 palabras por consulta, de ahí los límites.
+MAX_TEMAS = 3              # temas combinados con OR
+MAX_PALABRAS = 10          # palabras por tema
+MAX_PALABRAS_CONSULTA = 14  # palabras de todos los temas juntos
+MAX_PALABRAS_COMILLAS = 4  # solo las frases cortas van entre comillas
+
+# Verbos y frases con que suelen empezar los textos curriculares (no aportan a la búsqueda)
+VERBOS = (
+    r"analiza|analizar|analizando|aplica|aplicar|aplicando|calcula|calcular|calculando|"
+    r"comprende|comprender|comprendiendo|construye|construir|construyendo|deduce|deducir|deduciendo|"
+    r"demuestra|demostrar|demostrando|describe|describir|describiendo|determina|determinar|determinando|"
+    r"encuentra|encontrar|encontrando|explica|explicar|explicando|expresa|expresar|expresando|"
+    r"factoriza|factorizar|factorizando|grafica|graficar|graficando|identifica|identificar|identificando|"
+    r"interpreta|interpretar|interpretando|modela|modelar|modelando|plantea|plantear|planteando|"
+    r"reconoce|reconocer|reconociendo|representa|representar|representando|resuelve|resolver|resolviendo|"
+    r"simplifica|simplificar|simplificando|traza|trazar|trazando|utiliza|utilizar|utilizando|"
+    r"usa|usar|usando|verifica|verificar|verificando")
+SUSTANTIVOS = (r"análisis|aplicación|cálculo|comprensión|concepto|construcción|deducción|definición|"
+               r"demostración|descripción|determinación|estudio|identificación|interpretación|"
+               r"introducción|noción|obtención|planteamiento|reconocimiento|representación|"
+               r"resolución|solución|simplificación|trazo|uso|utilización")
+NEXO = r"(?:(?:de|del|a|al|la|las|el|los|lo|un|una|unos|unas|sobre|con|en)\s+)"
+MULETILLAS = [
+    r"^(?:contenidos?|temas?|indicador(?: de logro)?|unidad \d+)\s*[:.\-]\s*",
+    r"^(?:definición|concepto) y\s+",
+    rf"^(?:{VERBOS})(?:\s*(?:,|y|e)\s*(?:{VERBOS}))*\s+{NEXO}*",
+    rf"^(?:{SUSTANTIVOS})(?:\s+y\s+(?:{SUSTANTIVOS}))?\s+(?=(?:de|del|a|al|sobre)\s){NEXO}+",
+]
+# Adverbios de cierre y conectores que no deben quedar al final de un término recortado
+CIERRE = r"[\s,]+(?:correctamente|adecuadamente|apropiadamente|con (?:seguridad|precisión|certeza|orden))$"
+CONECTORES = {"a", "al", "con", "de", "del", "e", "el", "en", "la", "las", "los", "o",
+              "para", "por", "que", "su", "sus", "u", "un", "una", "y"}
 
 # (patrón en el texto curricular, término en español, término en inglés)
 OPERACIONES = [
@@ -130,76 +162,175 @@ OPERACIONES = [
     (r"complet\w* (el )?cuadrado", "completar cuadrados", "completing the square"),
     (r"grafic", "gráficas", "graphing"),
     (r"resuelv|resolucion|resolver|solucion", "resolución", "solving"),
-    (r"calcul|determin", "cálculo", "calculating"),
+    (r"calcul|determin(?!ante)", "cálculo", "calculating"),
     (r"simplific", "simplificación", "simplifying"),
     (r"demuestr|demostr|verific", "demostración", "proofs"),
 ]
 
-# Glosario para las búsquedas en inglés. Lo específico va antes que lo general.
+# Glosario para las búsquedas en inglés: (patrón sin acentos, término en inglés).
+# Gana la coincidencia más larga; a igual longitud, la que aparece primero en la lista.
 # Si la aplicación avisa de un tema sin traducción, agrégalo aquí.
+ECU = r"(?:ecuacion\w*)"
+DES = r"(?:desigualdad\w*|inecuacion\w*)"
+FUN = r"(?:funcion\w*)"
+TRIG = r"(?:trigonometric\w*)"
+SUC = r"(?:progresion\w*|sucesion\w*)"
+LEY = r"(?:ley(?:es)?|teoremas?) (?:de |de los |del )?"
 GLOSARIO = [
-    (r"ecuacion\w* (cuadratic\w*|de segundo grado)", "quadratic equations"),
-    (r"(desigualdad\w*|inecuacion\w*) (cuadratic\w*|de segundo grado)", "quadratic inequalities"),
-    (r"(desigualdad\w*|inecuacion\w*)( lineal\w*| de primer grado)", "linear inequalities"),
-    (r"desigualdad\w*|inecuacion\w*", "inequalities"),
-    (r"ecuacion\w* trigonometric\w*", "trigonometric equations"),
-    (r"identidad\w* trigonometric\w*", "trigonometric identities"),
-    (r"funcion\w* trigonometric\w*", "trigonometric functions"),
-    (r"razon\w* trigonometric\w*", "trigonometric ratios"),
-    (r"ecuacion\w* exponencial\w*", "exponential equations"),
-    (r"ecuacion\w* logaritmic\w*", "logarithmic equations"),
-    (r"funcion\w* exponencial\w*", "exponential functions"),
-    (r"funcion\w* logaritmic\w*", "logarithmic functions"),
-    (r"funcion\w* cuadratic\w*", "quadratic functions"),
-    (r"funcion\w* inversa\w*", "inverse functions"),
-    (r"funcion\w* compuesta\w*|composicion de funciones", "composite functions"),
-    (r"funcion\w* racional\w*", "rational functions"),
-    (r"funcion\w* (irracional\w*|radical\w*)", "radical functions"),
-    (r"funcion\w*", "functions"),
+    # Ecuaciones e inecuaciones
+    (rf"{ECU} (cuadratic\w*|de segundo grado)", "quadratic equations"),
+    (rf"{ECU} (lineal\w*|de primer grado)", "linear equations"),
+    (rf"{ECU} {TRIG}", "trigonometric equations"),
+    (rf"{ECU} exponencial\w*", "exponential equations"),
+    (rf"{ECU} logaritmic\w*", "logarithmic equations"),
+    (rf"{ECU} exponenciales y logaritmicas", "exponential and logarithmic equations"),
+    (rf"{ECU} racional\w*", "rational equations"),
+    (rf"{ECU} (con radicales|radical\w*|irracional\w*)", "radical equations"),
+    (rf"{ECU} polinom\w*", "polynomial equations"),
+    (rf"sistemas? de {ECU}( lineales)?", "systems of equations"),
+    (rf"{DES} (cuadratic\w*|de segundo grado)", "quadratic inequalities"),
+    (rf"{DES} (lineal\w*|de primer grado)", "linear inequalities"),
+    (rf"{DES} racional\w*", "rational inequalities"),
+    (rf"{DES} polinom\w*", "polynomial inequalities"),
+    (rf"{DES} (con |de )?valor absoluto", "absolute value inequalities"),
+    (rf"{ECU} (con |de )?valor absoluto", "absolute value equations"),
+    (DES, "inequalities"),
+    (r"intervalos?", "interval notation"),
+    # Funciones
+    (r"dominio y (el )?(rango|recorrido|contradominio)", "domain and range"),
+    (rf"dominio de (una |la |las )?{FUN}", "domain of a function"),
+    (rf"{FUN} (definidas? )?(por|a) (partes|trozos|tramos|secciones)", "piecewise functions"),
+    (rf"{FUN} {TRIG} inversas?", "inverse trigonometric functions"),
+    (rf"{FUN} {TRIG}", "trigonometric functions"),
+    (rf"{FUN} exponenciales y logaritmicas", "exponential and logarithmic functions"),
+    (rf"{FUN} exponencial\w*", "exponential functions"),
+    (rf"{FUN} logaritmic\w*", "logarithmic functions"),
+    (rf"{FUN} cuadratic\w*", "quadratic functions"),
+    (rf"{FUN} lineal\w*", "linear functions"),
+    (rf"{FUN} cubic\w*", "cubic functions"),
+    (rf"{FUN} polinom\w*", "polynomial functions"),
+    (rf"{FUN} inversa\w*", "inverse functions"),
+    (rf"{FUN} compuesta\w*|composicion de {FUN}", "composite functions"),
+    (rf"{FUN} racional\w*", "rational functions"),
+    (rf"{FUN} (irracional\w*|radical\w*|raiz cuadrada)", "radical functions"),
+    (rf"{FUN} (de )?valor absoluto", "absolute value functions"),
+    (rf"{FUN} (pares|impares|par|impar)( e impares| y pares)?", "even and odd functions"),
+    (r"(transformacion|traslacion|desplazamiento)\w*( y \w+)? de (la |las |una )?(graficas? de (la |las )?)?" + FUN,
+     "function transformations"),
+    (r"(funcion\w* )?(creciente\w*|decreciente\w*)", "increasing and decreasing functions"),
+    (r"asintota\w*", "asymptotes"),
+    (rf"operaciones (con|de) {FUN}", "operations with functions"),
+    (FUN, "functions"),
+    (r"(ceros|raices) (reales )?(de )?(un |una |los |las )?(polinomi\w*|funcion\w*)", "zeros of polynomials"),
+    (r"teorema del (residuo|factor)", "remainder and factor theorem"),
+    (r"division sintetica", "synthetic division"),
+    (r"fracciones parciales", "partial fractions"),
     (r"logaritm\w*", "logarithms"),
+    # Álgebra y números
     (r"valor absoluto", "absolute value"),
     (r"numeros? reales?", "real numbers"),
     (r"numeros? complejos?|numeros? imaginarios?", "complex numbers"),
-    (r"radicales|raices", "radicals"),
-    (r"potencia\w*|exponentes", "exponents"),
+    (r"recta numerica", "number line"),
+    (r"radicales|raices|racionalizacion", "radicals"),
+    (r"potencia\w*|exponentes?", "exponents"),
+    (r"productos? notables?", "special products"),
+    (r"expresion\w* algebraic\w*", "algebraic expressions"),
     (r"polinomi\w*", "polynomials"),
-    (r"sistemas? de ecuaciones", "systems of equations"),
-    (r"ecuacion\w* (de la |de una )?(linea )?recta\w*|linea\w* recta\w*|la recta", "equation of a line"),
+    # Geometría analítica y cónicas
+    (rf"({ECU} (de la |de una )?)?(linea )?recta\w*|linea\w* recta\w*", "equation of a line"),
+    (r"pendiente\w*", "slope of a line"),
+    (r"distancia entre (dos )?puntos|punto medio", "distance and midpoint formulas"),
+    (r"(traslacion|desplazamiento)\w* de (las |la )?(secciones )?(conicas?|parabolas?|elipses?|hiperbolas?|circunferencias?)",
+     "translation of conic sections"),
+    (r"circunferencia unitaria|circulo (unitario|trigonometrico)", "unit circle"),
     (r"circunferencia\w*", "circle equations"),
     (r"parabola\w*", "parabolas"),
     (r"elipse\w*", "ellipses"),
     (r"hiperbola\w*", "hyperbolas"),
-    (r"conicas?|secciones conicas", "conic sections"),
-    (r"(ley|teorema) (de los |del )?senos?", "law of sines"),
-    (r"(ley|teorema) (de los |del )?cosenos?", "law of cosines"),
+    (r"(secciones )?conicas?", "conic sections"),
+    # Trigonometría
+    (rf"identidad\w* {TRIG}|identidades (pitagoricas|fundamentales)", "trigonometric identities"),
+    (r"angulo (doble|medio)|angulos (dobles|medios)", "double and half angle formulas"),
+    (r"suma y (resta|diferencia) de angulos", "angle sum and difference formulas"),
+    (rf"razon\w* {TRIG}", "trigonometric ratios"),
+    (LEY + r"senos? y (de |de los |del )?cosenos?", "law of sines and cosines"),
+    (LEY + r"senos?", "law of sines"),
+    (LEY + r"cosenos?", "law of cosines"),
+    (r"radian\w*|medidas? de angulos?", "radians and degrees"),
+    (r"angulos? de referencia", "reference angles"),
     (r"pitagoras", "Pythagorean theorem"),
     (r"triangulos? oblicuangulos?", "oblique triangles"),
     (r"triangulos? rectangulos?", "right triangles"),
+    (r"area\w* de (un |los )?triangulos?", "area of a triangle"),
     (r"trigonometri\w*", "trigonometry"),
+    # Vectores y matrices
+    (r"producto (punto|escalar)", "dot product"),
     (r"vector\w*", "vectors"),
-    (r"progresion\w* aritmetic\w*|sucesion\w* aritmetic\w*", "arithmetic sequences"),
-    (r"progresion\w* geometric\w*|sucesion\w* geometric\w*", "geometric sequences"),
-    (r"sucesion\w*|progresion\w*", "sequences"),
-    (r"series?|sumatoria\w*", "series and summation"),
+    (r"regla de cramer", "Cramer's rule"),
+    (r"determinantes?", "determinants"),
+    (r"matrices|matriz", "matrices"),
+    # Sucesiones, combinatoria y probabilidad
+    (rf"{SUC} aritmeticas? y geometricas?", "arithmetic and geometric sequences"),
+    (rf"{SUC} aritmetic\w*", "arithmetic sequences"),
+    (rf"{SUC} geometric\w*", "geometric sequences"),
+    (SUC, "sequences"),
+    (r"series?|sumatorias?|notacion sigma", "series and summation"),
+    (r"induccion matematica", "mathematical induction"),
+    (r"(teorema|binomio) (del |de )?(binomio|newton)", "binomial theorem"),
+    (r"triangulo de pascal", "Pascal's triangle"),
+    (r"factorial\w*", "factorials"),
+    (r"permutacion\w* y combinacion\w*", "permutations and combinations"),
     (r"permutacion\w*", "permutations"),
-    (r"combinacion\w*", "combinations"),
-    (r"principios? de conteo|tecnicas de conteo", "counting principles"),
+    (r"combinacion\w*|combinatoria", "combinations"),
+    (r"principios? (de |del )?(conteo|multiplicacion|suma)|tecnicas de conteo", "counting principles"),
+    (r"probabilidad\w* condicional\w*", "conditional probability"),
+    (r"espacio muestral", "sample space"),
     (r"probabilidad\w*", "probability"),
-    (r"medidas de tendencia central", "measures of central tendency"),
-    (r"medidas de (dispersion|variabilidad)", "measures of dispersion"),
-    (r"medidas de posicion|cuartil\w*|percentil\w*", "percentiles and quartiles"),
+    (r"variables? aleatorias?", "random variables"),
+    (r"distribucion\w* binomial\w*", "binomial distribution"),
+    (r"distribucion\w* normal\w*", "normal distribution"),
+    # Estadística
+    (r"(distribucion|tabla)\w* de frecuencias?", "frequency distribution"),
+    (r"limites de clase", "class limits"),
+    (r"medidas de tendencia central|media aritmetica|mediana|moda", "measures of central tendency"),
+    (r"medidas de (dispersion|variabilidad)|desviacion (tipica|estandar)|varianza", "measures of dispersion"),
+    (r"medidas de posicion|cuartil\w*|decil\w*|percentil\w*", "percentiles and quartiles"),
     (r"estadistic\w*", "statistics"),
+    # Introducción al cálculo
     (r"limites?", "limits"),
     (r"derivada\w*", "derivatives"),
-    (r"matrices|matriz", "matrices"),
+]
+# Término genérico -> se descarta si ya hay uno más específico que contiene esta raíz
+GENERICOS = {"functions": "function", "trigonometry": "trigonometric",
+             "polynomials": "polynomial", "inequalities": "inequalities"}
+
+# Contexto que acompaña a la consulta en inglés (por defecto: precalculus)
+CONTEXTOS = [
+    (r"limits|derivatives", "calculus"),
+    (r"statistic|probability|distribution|central tendency|dispersion|percentile|frequency|"
+     r"permutation|combination|counting|sample space|random variable", "statistics"),
+    (r"equation|inequalit|polynomial|radical|exponent|real number|complex number|"
+     r"algebraic|special product|interval|number line|absolute value", "algebra"),
 ]
 
 def sin_acentos(t):
     return normalizar(t).lower().replace("_", " ")
 
 def limpiar_termino(t):
-    t = re.sub(r"^\s*(?:[-–—•]\s*|\d+(?:\.\d+)*[.)]\s+)", "", t.replace('"', ""))
-    return " ".join(t.split()[:MAX_PALABRAS]).strip(" .,;:")
+    """Quita viñetas, numeración y muletillas curriculares; después recorta."""
+    t = " ".join(unicodedata.normalize("NFC", t.replace('"', "")).split())
+    t = re.sub(r"^(?:[-–—•*]\s*|\d+(?:\.\d+)*[.)]?\s+)+", "", t).strip(" .,;:")
+    limpio = t
+    anterior = None
+    while limpio != anterior:  # pueden venir encadenadas: "Introducción a la noción de..."
+        anterior = limpio
+        for patron in MULETILLAS:
+            limpio = re.sub(patron, "", limpio, flags=re.IGNORECASE)
+    limpio = re.sub(CIERRE, "", limpio, flags=re.IGNORECASE)
+    palabras = (limpio or t).split()[:MAX_PALABRAS]
+    while palabras and palabras[-1].lower().strip(",;:") in CONECTORES:
+        palabras.pop()
+    return " ".join(palabras).strip(" .,;:")
 
 def temas_de(cur):
     """Temas por prioridad: principales, secundarios, procedimentales e indicadores."""
@@ -214,80 +345,123 @@ def temas_de(cur):
         resultado.append(list(limpios.values()))
     return resultado
 
-def unir_or(terminos):
-    if len(terminos) == 1:
-        return terminos[0]
-    return "(" + " OR ".join(f'"{t}"' for t in terminos) + ")"
-
-def tema_espanol(cur):
+def temas_clave(cur):
+    """Términos que forman la consulta. Los usan por igual el español y el inglés."""
     principales, secundarios, procedimentales, indicadores = temas_de(cur)
     temas = principales or secundarios or procedimentales or indicadores
-    consulta = unir_or(temas[:MAX_TEMAS])
+    elegidos, total = [], 0
+    for tema in temas[:MAX_TEMAS]:
+        total += len(tema.split())
+        if elegidos and total > MAX_PALABRAS_CONSULTA:
+            break
+        elegidos.append(tema)
     # Con un solo tema principal, el primer secundario precisa la búsqueda
     if len(principales) == 1 and secundarios:
-        sec = secundarios[0]
-        contiene = sin_acentos(principales[0]) in sin_acentos(sec)
-        consulta = sec if contiene else f"{consulta} {sec}"
-    return consulta
+        principal, sec = principales[0], secundarios[0]
+        if sin_acentos(principal) in sin_acentos(sec):
+            return [sec], None
+        if len((principal + " " + sec).split()) <= MAX_PALABRAS_CONSULTA:
+            return [principal], sec
+    return elegidos, None
+
+def entrecomillar(t):
+    return f'"{t}"' if 2 <= len(t.split()) <= MAX_PALABRAS_COMILLAS else t
+
+def unir_or(terminos):
+    if not terminos:
+        return ""
+    if len(terminos) == 1:
+        return entrecomillar(terminos[0])
+    partes = (f"({t})" if len(t.split()) > MAX_PALABRAS_COMILLAS else entrecomillar(t)
+              for t in terminos)
+    return "(" + " OR ".join(partes) + ")"
+
+def tema_espanol(cur):
+    terminos, precision = temas_clave(cur)
+    return " ".join(filter(None, [unir_or(terminos), precision]))
 
 def traducir(termino):
-    resto, encontrados = sin_acentos(termino), []
-    for patron, ingles in GLOSARIO:
-        resto, n = re.subn(rf"\b(?:{patron})\b", " ", resto)
-        if n:
-            encontrados.append(ingles)
-    return encontrados
+    """Términos en inglés reconocidos, priorizando las coincidencias más largas."""
+    base = sin_acentos(termino)
+    hallazgos = [(m.start(), m.end(), orden, ingles)
+                 for orden, (patron, ingles) in enumerate(GLOSARIO)
+                 for m in re.finditer(rf"\b(?:{patron})\b", base)]
+    aceptados = []
+    for h in sorted(hallazgos, key=lambda h: (h[0] - h[1], h[2])):
+        if all(h[1] <= a[0] or h[0] >= a[1] for a in aceptados):
+            aceptados.append(h)
+    return sin_ruido([h[3] for h in sorted(aceptados)])
+
+def sin_ruido(ingles):
+    """Elimina repetidos y términos genéricos cubiertos por otro más específico."""
+    unicos_en = list(dict.fromkeys(ingles))
+    return [t for t in unicos_en
+            if not (t in GENERICOS and any(o != t and GENERICOS[t] in o for o in unicos_en))]
 
 def temas_ingles(cur):
-    """Devuelve (temas en inglés, temas que el glosario no reconoce)."""
-    principales, secundarios, procedimentales, indicadores = temas_de(cur)
-    sin_traduccion = [t for t in (principales or secundarios) if not traducir(t)]
-    for grupo in (principales, secundarios, procedimentales, indicadores):
-        encontrados = list(dict.fromkeys(e for t in grupo for e in traducir(t)))
-        if encontrados:
-            return encontrados[:MAX_TEMAS], sin_traduccion
-    return [], sin_traduccion
+    """Devuelve (temas en inglés, temas de la consulta que el glosario no reconoce).
+
+    Si la primera lista está vacía, los enlaces en inglés mantienen el término en español.
+    """
+    terminos, precision = temas_clave(cur)
+    encontrados, sin_traduccion = [], []
+    for t in terminos + ([precision] if precision else []):
+        ingles = traducir(t)
+        encontrados += ingles
+        if not ingles:
+            sin_traduccion.append(t)
+    return sin_ruido(encontrados)[:MAX_TEMAS], sin_traduccion
+
+def contexto_ingles(temas):
+    for patron, contexto in CONTEXTOS:
+        if any(re.search(patron, t) for t in temas):
+            # No repetir una palabra que ya está en el tema
+            return "" if any(contexto in t for t in temas) else contexto
+    return "precalculus"
 
 def operaciones(cur, idioma):
     base = sin_acentos(cur.get("procedimentales", ""))
     return " ".join([(es if idioma == "es" else en)
-                     for patron, es, en in OPERACIONES if re.search(patron, base)][:3])
+                     for patron, es, en in OPERACIONES if re.search(patron, base)][:2])
 
 def url_google(consulta, videos=False):
     parametros = {"tbm": "vid"} if videos else {}
-    parametros["q"] = " ".join(consulta.split())
+    parametros["q"] = " ".join(consulta.split())  # sin espacios dobles
     return "https://www.google.com/search?" + urlencode(parametros)
 
 def generar_enlaces(cur):
     """Devuelve exactamente siete tuplas: (etiqueta, texto del enlace, URL)."""
-    es, ops = tema_espanol(cur), operaciones(cur, "es")
+    es = tema_espanol(cur)
+    # No repetir en las operaciones lo que ya dice el tema
+    ops = " ".join(p for p in operaciones(cur, "es").split()
+                   if sin_acentos(p) not in sin_acentos(es).split())
     ingles = temas_ingles(cur)[0]
-    # Sin coincidencias en el glosario se conserva el tema original (no se inventa otro)
-    en = unir_or(ingles) if ingles else es
+    if ingles:
+        en = f"{unir_or(ingles)} {contexto_ingles(ingles)}"
+    else:  # sin coincidencias: se conserva el tema en español (no se inventa otro)
+        en = f"{es} math"
     return [
         ("Videos educativos", "Buscar videos educativos",
-         url_google(f"{es} {ops} explicación Bachillerato", videos=True)),
+         url_google(f"{es} {ops} explicación paso a paso precálculo bachillerato", videos=True)),
         ("Guías de ejercicios mecánicos (DOC/DOCX)", "Buscar guías DOC/DOCX",
-         url_google(f"{es} {ops} ejercicios guía Bachillerato (filetype:doc OR filetype:docx)")),
+         url_google(f"{es} {ops} guía de ejercicios bachillerato (filetype:doc OR filetype:docx)")),
         ("Ejercicios mecánicos y prácticas", "Buscar ejercicios y prácticas",
-         url_google(f"{es} {ops} ejercicios prácticas Bachillerato")),
+         url_google(f"{es} {ops} ejercicios propuestos con respuestas bachillerato")),
         ("Problemas de aplicación contextualizada (español)",
          "Buscar aplicaciones contextualizadas en español",
-         url_google(f'{es} ("problemas de aplicación" OR "aplicaciones reales" OR '
-                    '"situaciones contextualizadas" OR "problemas de la vida cotidiana" OR '
-                    '"modelación matemática")')),
+         url_google(f'{es} ("problemas de aplicación" OR "vida cotidiana" OR '
+                    '"modelación matemática") bachillerato')),
         ("Problemas de aplicación contextualizada (inglés)",
          "Buscar aplicaciones contextualizadas en inglés",
-         url_google(f'{en} ("real world problems" OR "application problems" OR '
-                    '"word problems" OR "mathematical modeling")')),
+         url_google(f'{en} ("word problems" OR "real world applications" OR '
+                    '"mathematical modeling")')),
         ("Recursos interactivos y gamificados (español)",
          "Buscar recursos interactivos en español",
-         url_google(f'{es} (simulador OR "actividades interactivas" OR "juegos matemáticos" OR '
-                    'cuestionario OR quiz OR "recursos digitales" OR "retos matemáticos")')),
+         url_google(f'{es} (GeoGebra OR simulador OR "actividades interactivas" OR quiz) '
+                    'bachillerato')),
         ("Recursos interactivos y gamificados (inglés)",
          "Buscar recursos interactivos en inglés",
-         url_google(f'{en} (simulator OR simulation OR "interactive activities" OR '
-                    '"educational games" OR "math games" OR quiz)')),
+         url_google(f'{en} (Desmos OR GeoGebra OR "interactive activities" OR "math games")')),
     ]
 
 # ================= DOCUMENTO WORD =================
@@ -295,7 +469,9 @@ def sombrear(celda, color):
     s = OxmlElement("w:shd")
     s.set(qn("w:val"), "clear")
     s.set(qn("w:fill"), color)
-    celda._tc.get_or_add_tcPr().append(s)
+    # Se inserta en el orden que exige el formato de Word
+    celda._tc.get_or_add_tcPr().insert_element_before(
+        s, "w:noWrap", "w:tcMar", "w:textDirection", "w:tcFitText", "w:vAlign", "w:hideMark")
 
 def fuente(run, negrita=False, tamano=12):
     run.bold = negrita
@@ -325,15 +501,23 @@ def campo(celda, etiqueta, valor):
     lineas = valor.split("\n") if valor and valor.strip() else []
     rica(celda, [(etiqueta, True)] + [(l, False) for l in lineas], vert=VERT.TOP)
 
-def titulo(doc, contenido, tamano, despues):
-    p = doc.add_paragraph()
-    p.alignment = ALIN.CENTER
+def compacto(p, despues=0):
+    """Evita heredar el interlineado y los espacios del estilo Normal de la plantilla."""
+    p.paragraph_format.space_before = Pt(0)
     p.paragraph_format.space_after = Pt(despues)
+    p.paragraph_format.line_spacing = 1.0
+
+def titulo(doc, contenido, tamano, despues, p=None):
+    p = doc.add_paragraph() if p is None else p
+    p.alignment = ALIN.CENTER
+    compacto(p, despues)
     fuente(p.add_run(contenido), True, tamano)
 
 def crear_tabla(doc, anchos):
     t = doc.add_table(rows=0, cols=len(anchos))
-    t.style = "Table Grid"
+    # La plantilla puede no incluir este estilo; los bordes se definen abajo de todos modos
+    if any(e.name == "Table Grid" for e in t.part.document.styles):
+        t.style = "Table Grid"
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
     t.autofit = False
     for columna, a in zip(t.columns, anchos):
@@ -344,7 +528,8 @@ def crear_tabla(doc, anchos):
         for k, v in (("val", "single"), ("sz", "6"), ("color", "808080")):
             e.set(qn("w:" + k), v)
         bordes.append(e)
-    t._tbl.tblPr.append(bordes)
+    t._tbl.tblPr.insert_element_before(
+        bordes, "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook")
     return t
 
 def fila(t, anchos):
@@ -390,14 +575,23 @@ def agregar_recursos(t, anchos, cur):
                 fuente(p.add_run(", "), False, 12)
             hipervinculo(p, visible, url)
 
+def ancho_util(doc):
+    """Ancho disponible en cm según el papel y los márgenes de la plantilla (solo se leen)."""
+    s = doc.sections[-1]  # sección donde se agrega el contenido
+    medidas = (s.page_width, s.left_margin, s.right_margin)
+    if any(m is None for m in medidas):
+        return ANCHO
+    return (medidas[0] - medidas[1] - medidas[2] - (s.gutter or 0)) / Cm(1)
+
 def agregar_carta(doc, c, numero):
     if numero > 1:
         doc.add_page_break()
     titulo(doc, f"Carta didáctica de Precálculo #{numero} (Unidad {c['numero_unidad']})".upper(), 14, 8)
     cur = c["curriculo"]
+    ancho = ancho_util(doc)
 
     # Tabla principal
-    a = [ANCHO / 4] * 4
+    a = [ancho / 4] * 4
     t = crear_tabla(doc, a)
     for celda, (e, v) in zip(fila(t, a), [("Docente:", DOCENTE), ("Asignatura:", ASIGNATURA),
                                           ("Nivel:", c["grado"]), ("Secciones:", SECCIONES)]):
@@ -420,10 +614,10 @@ def agregar_carta(doc, c, numero):
     campo(unida(t, a), "Contenido actitudinal:", cur["actitudinales"])
     campo(unida(t, a), "Competencia de unidad:", cur["competencia"])
     campo(unida(t, a), "Eje(s) transversal(es):", c["eje"])
-    doc.add_paragraph()
+    compacto(doc.add_paragraph())
 
     # Proceso metodológico
-    a = [ANCHO * .12, ANCHO * .25, ANCHO * .63]
+    a = [ancho * .12, ancho * .25, ancho * .63]
     t = crear_tabla(doc, a)
     u = unida(t, a)
     escribir(u, "PROCESO METODOLÓGICO", True, alin=ALIN.CENTER)
@@ -434,10 +628,10 @@ def agregar_carta(doc, c, numero):
     for paso in pasos:
         for i, (celda, v) in enumerate(zip(fila(t, a), paso)):
             escribir(celda, v, i == 0)
-    doc.add_paragraph()
+    compacto(doc.add_paragraph())
 
     # Recursos y otros elementos
-    a = [ANCHO * .12, ANCHO * .29, ANCHO * .29, ANCHO * .30]
+    a = [ancho * .12, ancho * .29, ancho * .29, ancho * .30]
     t = crear_tabla(doc, a)
     for e, v in [("Recursos:", RECURSOS), ("Tarea:", TAREA),
                  ("Bibliografía:", bibliografia(c["grado"]))]:
@@ -447,16 +641,37 @@ def agregar_carta(doc, c, numero):
     agregar_recursos(t, a, cur)
     campo(unida(t, a), "Observaciones:", c["observaciones"])
 
+def abrir_plantilla():
+    """Carga la plantilla en memoria. El archivo original nunca se escribe."""
+    return Document(io.BytesIO(PLANTILLA_WORD.read_bytes()))
+
+def validar_plantilla():
+    """Detiene la aplicación con un mensaje claro si la plantilla no se puede usar."""
+    if not PLANTILLA_WORD.is_file():
+        st.error("No se encontró la plantilla institucional. Coloca el archivo "
+                 "**carta_limpia.docx** en la carpeta **assets/**, junto a app.py.")
+        st.stop()
+    try:
+        abrir_plantilla().sections[-1]
+    except Exception as e:
+        st.error("No se pudo abrir **assets/carta_limpia.docx**. Puede estar dañado, protegido "
+                 "con contraseña o no ser un documento .docx válido. Ábrelo en Word, guárdalo "
+                 f"de nuevo como «Documento de Word (.docx)» y reemplázalo. Detalle: {e}")
+        st.stop()
+
+def parrafo_inicial(doc):
+    """Devuelve el único párrafo vacío de una plantilla sin cuerpo, para no dejar una línea en blanco."""
+    bloques = [e for e in doc.element.body.iterchildren() if e.tag != qn("w:sectPr")]
+    if len(bloques) != 1 or bloques[0].tag != qn("w:p"):
+        return None
+    ocupado = bloques[0].xpath(".//w:t | .//w:drawing | .//w:pict | .//w:object | .//w:br | "
+                               ".//w:fldSimple | .//w:instrText | ./w:pPr/w:sectPr")
+    return None if ocupado else doc.paragraphs[0]
+
 def generar_word(cartas, mes):
-    doc = Document()
-    s = doc.sections[0]
-    s.orientation = WD_ORIENT.LANDSCAPE
-    s.page_width, s.page_height = Cm(27.94), Cm(21.59)
-    s.top_margin = Cm(2.55)
-    s.bottom_margin = s.left_margin = s.right_margin = Cm(1.0)
-    doc.styles["Normal"].font.name = "Segoe UI"
-    doc.styles["Normal"].font.size = Pt(12)
-    titulo(doc, f"CARTAS DIDÁCTICAS: {mes.upper()} 2027", 18, 12)
+    # Membrete, pie, numeración, papel y márgenes ya vienen definidos en la plantilla
+    doc = abrir_plantilla()
+    titulo(doc, f"CARTAS DIDÁCTICAS: {mes.upper()} 2027", 18, 12, p=parrafo_inicial(doc))
     for i, carta in enumerate(cartas, 1):
         agregar_carta(doc, carta, i)
     salida = io.BytesIO()
@@ -493,6 +708,7 @@ def cambiar_mes():
 st.title("📘 Generador de Cartas Didácticas")
 st.caption("Planificación de Matemática — Educación Media")
 st.write("Configura los datos curriculares y genera un documento Word con una o varias cartas didácticas.")
+validar_plantilla()
 
 st.subheader("2. Configuración general")
 col1, col2 = st.columns(2)
@@ -589,7 +805,9 @@ for posicion, i in enumerate(estado.cartas, 1):
         if elegidos:
             pendientes = temas_ingles(cur)[1]
             if pendientes:
-                st.warning("Sin traducción al inglés en el glosario (revisa los enlaces 5 y 7): "
+                respaldo = ("usan los demás temas traducidos" if temas_ingles(cur)[0]
+                            else "mantienen el término original en español")
+                st.warning(f"Sin traducción al inglés en el glosario (los enlaces 5 y 7 {respaldo}): "
                            + "; ".join(pendientes))
             finales.append(dict(grado=grado, inicio=inicio, fin=fin, sesiones=sesiones,
                                 unidad=unidad, numero_unidad=numero, curriculo=cur,
