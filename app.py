@@ -652,7 +652,7 @@ def validar_plantilla():
                  "**carta_limpia.docx** en la carpeta **assets/**, junto a app.py.")
         st.stop()
     try:
-        abrir_plantilla().sections[-1]
+        _ = abrir_plantilla().sections[-1]
     except Exception as e:
         st.error("No se pudo abrir **assets/carta_limpia.docx**. Puede estar dañado, protegido "
                  "con contraseña o no ser un documento .docx válido. Ábrelo en Word, guárdalo "
