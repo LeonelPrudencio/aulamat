@@ -445,7 +445,7 @@ def generar_enlaces(cur):
         en = f"{es} math"
     return [
         ("Videos educativos", "Buscar videos educativos",
-         url_google(f"{es} {ops} explicación paso a paso precálculo bachillerato", videos=True)),
+         url_google(es, videos=True)),
         ("Guías de ejercicios mecánicos (DOC/DOCX)", "Buscar guías DOC/DOCX",
          url_google(f"{es} {ops} guía de ejercicios bachillerato (filetype:doc OR filetype:docx)")),
         ("Ejercicios mecánicos y prácticas", "Buscar ejercicios y prácticas",
