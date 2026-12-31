@@ -371,6 +371,7 @@ for posicion, i in enumerate(estado.cartas, 1):
         datos = df[df["N_UNIDAD"].map(texto) == numero]
         indicadores = unicos(datos["INDICADORES"])
         elegidos = st.multiselect("Indicadores de logro", indicadores, key=f"c_ind_{i}_{numero}")
+        elegidos = [x for x in indicadores if x in elegidos]  # orden real del Excel
 
         # Actitudinales: sugeridos por indicador, editables por el docente
         st.markdown("#### Contenidos actitudinales")
@@ -385,6 +386,7 @@ for posicion, i in enumerate(estado.cartas, 1):
         estado[k_prev] = sugeridos
         actitudinales = st.multiselect("Selecciona, quita o agrega contenidos de esta unidad",
                                        opciones, key=k_act)
+        actitudinales = [o for o in opciones if o in actitudinales]  # orden real del Excel
 
         st.markdown("#### Ejes transversales")
         ejes = st.multiselect("Selecciona uno o varios ejes", EJES, key=f"c_ejes_{i}")
