@@ -20,7 +20,9 @@ from streamlit_js_eval import streamlit_js_eval
 st.set_page_config(page_title="Generador de Cartas Didácticas", page_icon="📘", layout="wide")
 
 # ================= CONFIGURACIÓN =================
-DATA = Path(__file__).resolve().parent / "data"
+BASE_DIR = Path(__file__).resolve().parent
+DATA = BASE_DIR / "data"
+PLANTILLA = BASE_DIR / "assets" / "carta_limpia.docx"
 ARCHIVOS = {
     "Primer año de bachillerato": DATA / "primero_bachillerato.xlsx",
     "Segundo año de bachillerato": DATA / "segundo_bachillerato.xlsx",
@@ -161,7 +163,10 @@ def titulo(doc, contenido, tamano, despues):
 
 def crear_tabla(doc, anchos):
     t = doc.add_table(rows=0, cols=len(anchos))
-    t.style = "Table Grid"
+    try:
+        t.style = "Table Grid"
+    except KeyError:  # la plantilla puede no incluir ese estilo; los bordes se fijan abajo
+        pass
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
     t.autofit = False
     for columna, a in zip(t.columns, anchos):
@@ -247,7 +252,13 @@ def agregar_carta(doc, c, numero):
     campo(unida(t, a), "Observaciones:", c["observaciones"])
 
 def generar_word(cartas, mes):
-    doc = Document()
+    if not PLANTILLA.is_file():
+        raise FileNotFoundError("No se encontró la plantilla assets/carta_limpia.docx en el repositorio.")
+    doc = Document(str(PLANTILLA))  # conserva el membrete institucional (encabezado y pie)
+    for p in list(doc.paragraphs):  # quita párrafos vacíos para no generar páginas en blanco
+        xml = p._p.xml
+        if not p.text.strip() and "<w:drawing" not in xml and "<w:pict" not in xml:
+            p._p.getparent().remove(p._p)
     s = doc.sections[0]
     s.orientation = WD_ORIENT.LANDSCAPE
     s.page_width, s.page_height = Cm(27.94), Cm(21.59)
